@@ -1,0 +1,86 @@
+# Python / FastAPI backend
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.pytype/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+env/
+ENV/
+backend/.venv/
+backend/.pytest_cache/
+backend/.mypy_cache/
+backend/.ruff_cache/
+backend/*.log
+backend/logs/
+backend/*.pid
+
+# Environment and secrets
+.env
+.env.*
+*.env
+*.env.*
+backend/.env
+backend/.env.*
+secrets/
+*.pem
+*.key
+*.crt
+local_settings.py
+
+# Uploaded media and generated assets
+backend/uploads/
+uploads/
+uploads/**
+backend/uploads/**
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.wav
+*.mp3
+*.jpg
+*.jpeg
+*.png
+*.gif
+
+# Node / React / Vite frontend
+frontend/node_modules/
+frontend/dist/
+frontend/build/
+frontend/.vite/
+frontend/.cache/
+frontend/.eslintcache
+frontend/*.log
+frontend/npm-debug.log*
+frontend/yarn-debug.log*
+frontend/yarn-error.log*
+
+# Database / local runtime data
+*.sqlite3
+*.db
+*.db-journal
+*.bak
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Temporary files
+*.tmp
+*.temp
+*.log
