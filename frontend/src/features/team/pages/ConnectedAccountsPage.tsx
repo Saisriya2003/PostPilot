@@ -3,6 +3,7 @@ import { Page } from "@/shared/types";
 import { Btn, StatusBadge, Card, SectionHeader, PlatformLogo } from "@/shared/components/primitives";
 import { Plus, RefreshCw, Trash2, Copy, Check } from "lucide-react";
 import { platformDisplayName } from "@/shared/components/PlatformLogo";
+import { getAuthUserId } from "@/features/auth/api";
 
 interface ConnectedAccount {
   id: number;
@@ -51,7 +52,7 @@ export function ConnectedAccountsPage({ navigate }: { navigate: (p: Page) => voi
 
   const fetchAccounts = async () => {
     try {
-      const userId = 1;
+      const userId = getAuthUserId();
       const response = await fetch(`http://127.0.0.1:8000/api/v1/social-accounts/?user_id=${userId}`);
       if (response.ok) {
         const data = await response.json();
@@ -89,7 +90,7 @@ export function ConnectedAccountsPage({ navigate }: { navigate: (p: Page) => voi
 
   const handleConnect = async (provider: string) => {
     try {
-      const userId = 1;
+      const userId = getAuthUserId();
       const response = await fetch(
         `http://127.0.0.1:8000/api/v1/social-accounts/connect/initiate?provider=${provider}&user_id=${userId}&rerequest=true`,
         { method: "POST" }

@@ -130,27 +130,36 @@ def seed_default_platforms():
 def seed_default_user():
     """Seed a default user for development/testing."""
     from app.database.connection import SessionLocal
+    from app.core.security import hash_password, is_bcrypt_hash
 
     if SessionLocal is None:
         init_session_factory()
     db = SessionLocal()
 
     try:
-        existing_user = db.query(User).first()
+        existing_user = db.query(User).filter(User.email == "admin@example.com").first()
         if not existing_user:
             user = User(
                 email="admin@example.com",
-                hashed_password="password",
+                hashed_password=hash_password("Admin123!"),
                 name="Admin User",
+                job_title="Administrator",
+                language="English (US)",
                 is_active=True,
                 is_superuser=True,
-                email_verified=True
+                email_verified=True,
             )
             db.add(user)
             db.commit()
-            logger.info(f"✅ Default user created with ID {user.id}")
+            logger.info("✅ Default user created: admin@example.com / Admin123!")
         else:
-            logger.info("✅ Default user already exists")
+            # Ensure demo password is bcrypt-hashed for login
+            if not is_bcrypt_hash(existing_user.hashed_password):
+                existing_user.hashed_password = hash_password("Admin123!")
+                db.commit()
+                logger.info("✅ Default user password upgraded to bcrypt")
+            else:
+                logger.info("✅ Default user already exists")
     except IntegrityError as e:
         db.rollback()
         logger.warning(f"Default user already exists or failed to create: {e}")

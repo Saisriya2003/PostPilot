@@ -3,6 +3,7 @@ import { Page } from "@/shared/types";
 import { Btn, Card, StatCard, SectionHeader, PlatformLogo } from "@/shared/components/primitives";
 import { platformDisplayName } from "@/shared/components/PlatformLogo";
 import { Download, RefreshCw, TrendingUp, Eye, Activity, Users2, Video, MessageSquare, ThumbsUp, BarChart3, Calendar, Clock, TrendingDown, Minus } from "lucide-react";
+import { getAuthUserId } from "@/features/auth/api";
 
 interface ConnectedAccount {
   account_id: number;
@@ -107,6 +108,7 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
   const [youtubeAnalytics, setYoutubeAnalytics] = useState<YouTubeAnalytics | null>(null);
   const [instagramAnalytics, setInstagramAnalytics] = useState<InstagramAnalytics | null>(null);
   const [facebookAnalytics, setFacebookAnalytics] = useState<InstagramAnalytics | null>(null);
+  const [linkedinAnalytics, setLinkedinAnalytics] = useState<InstagramAnalytics | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -148,7 +150,7 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
     try {
       setLoading(true);
       setError(null);
-      const userId = 1; // TODO: Get from auth
+      const userId = getAuthUserId();
       const response = await fetch(`http://127.0.0.1:8000/api/v1/social-accounts/?user_id=${userId}`);
 
       if (response.ok) {
@@ -214,18 +216,27 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
           setYoutubeAnalytics(data);
           setInstagramAnalytics(null);
           setFacebookAnalytics(null);
+          setLinkedinAnalytics(null);
         } else if (provider === 'instagram') {
           setInstagramAnalytics(data);
           setYoutubeAnalytics(null);
           setFacebookAnalytics(null);
+          setLinkedinAnalytics(null);
         } else if (provider === 'facebook') {
           setFacebookAnalytics(data);
           setYoutubeAnalytics(null);
           setInstagramAnalytics(null);
+          setLinkedinAnalytics(null);
+        } else if (provider === 'linkedin') {
+          setLinkedinAnalytics(data);
+          setYoutubeAnalytics(null);
+          setInstagramAnalytics(null);
+          setFacebookAnalytics(null);
         } else {
           setYoutubeAnalytics(null);
           setInstagramAnalytics(null);
           setFacebookAnalytics(null);
+          setLinkedinAnalytics(null);
         }
 
         setAnalyticsError(null);
@@ -263,6 +274,7 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
       setYoutubeAnalytics(null);
       setInstagramAnalytics(null);
       setFacebookAnalytics(null);
+      setLinkedinAnalytics(null);
       setAnalyticsError(null);
     }
   };
@@ -1034,8 +1046,192 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
             </Card>
           )}
 
+          {/* LinkedIn Analytics */}
+          {currentProvider === 'linkedin' && linkedinAnalytics && (
+            <div className="flex flex-col gap-6">
+              {linkedinAnalytics.permission_notice && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                  {linkedinAnalytics.permission_notice}
+                </div>
+              )}
+              <Card className="p-5">
+                <div className="flex flex-wrap items-center gap-4">
+                  {linkedinAnalytics.account.profile_picture ? (
+                    <img
+                      src={linkedinAnalytics.account.profile_picture}
+                      alt=""
+                      className="w-12 h-12 rounded-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <PlatformLogo platform="linkedin" size={48} />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-base font-semibold text-[#111827]">
+                      {linkedinAnalytics.account.username || "LinkedIn"}
+                    </p>
+                    <p className="text-sm text-[#6B7280]">
+                      LinkedIn overview · {linkedinAnalytics.engagement_metrics.post_count || linkedinAnalytics.top_posts?.length || 0} posts analyzed
+                    </p>
+                  </div>
+                  {linkedinAnalytics.last_updated && (
+                    <p className="ml-auto text-xs text-[#9CA3AF]">
+                      Updated {new Date(linkedinAnalytics.last_updated).toLocaleString()}
+                    </p>
+                  )}
+                </div>
+              </Card>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                {[
+                  {
+                    label: "Followers",
+                    value: formatNumber(linkedinAnalytics.account.followers_count),
+                    hint: "Stored follower count",
+                    icon: Users2,
+                  },
+                  {
+                    label: "Posts",
+                    value: formatNumber(linkedinAnalytics.account.media_count || linkedinAnalytics.engagement_metrics.post_count),
+                    hint: "Analyzed published posts",
+                    icon: Video,
+                  },
+                  {
+                    label: "Total reactions",
+                    value: formatNumber(linkedinAnalytics.engagement_metrics.total_likes),
+                    hint: "Across analyzed posts",
+                    icon: ThumbsUp,
+                  },
+                  {
+                    label: "Total comments",
+                    value: formatNumber(linkedinAnalytics.engagement_metrics.total_comments),
+                    hint: "Across analyzed posts",
+                    icon: MessageSquare,
+                  },
+                ].map((metric) => (
+                  <Card key={metric.label} className="p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
+                          {metric.label}
+                        </p>
+                        <p className="mt-2 text-3xl font-semibold text-[#111827] tracking-tight">
+                          {metric.value}
+                        </p>
+                        <p className="mt-1 text-xs text-[#9CA3AF]">{metric.hint}</p>
+                      </div>
+                      <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] flex items-center justify-center shrink-0">
+                        <metric.icon className="w-5 h-5 text-[#0A66C2]" />
+                      </div>
+                    </div>
+                  </Card>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <Card className="p-5">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">Total engagement</p>
+                  <p className="mt-2 text-2xl font-semibold text-[#111827]">
+                    {formatNumber(linkedinAnalytics.engagement_metrics.total_engagement)}
+                  </p>
+                  <p className="mt-1 text-xs text-[#9CA3AF]">Reactions + comments + shares</p>
+                </Card>
+                <Card className="p-5">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">Avg reactions / post</p>
+                  <p className="mt-2 text-2xl font-semibold text-[#111827]">
+                    {formatNumber(linkedinAnalytics.engagement_metrics.average_likes)}
+                  </p>
+                  <p className="mt-1 text-xs text-[#9CA3AF]">Mean reactions per post</p>
+                </Card>
+                <Card className="p-5">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">Shares</p>
+                  <p className="mt-2 text-2xl font-semibold text-[#111827]">
+                    {formatNumber(linkedinAnalytics.engagement_metrics.total_shares || 0)}
+                  </p>
+                  <p className="mt-1 text-xs text-[#9CA3AF]">Total shares on analyzed posts</p>
+                </Card>
+              </div>
+
+              <Card className="p-6">
+                <div className="mb-4">
+                  <h3 className="font-semibold text-[#111827]">Top performing posts</h3>
+                  <p className="text-sm text-[#6B7280]">
+                    Ranked by reactions + comments + shares from the last 30 days
+                  </p>
+                </div>
+                {linkedinAnalytics.top_posts.length === 0 ? (
+                  <p className="text-sm text-[#6B7280]">
+                    No posts found yet. Publish to LinkedIn from PostPilot to see analytics here.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {linkedinAnalytics.top_posts.slice(0, 9).map((post, index) => {
+                      const previewUrl = post.thumbnail_url || post.media_url || "";
+                      const engagement =
+                        post.total_engagement ??
+                        (post.like_count || 0) + (post.comments_count || 0);
+                      return (
+                        <a
+                          key={post.id}
+                          href={post.permalink || undefined}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="group rounded-xl border border-[#E7E5E4] overflow-hidden bg-white hover:border-[#0A66C2]/50 hover:shadow-sm transition-all"
+                        >
+                          <div className="relative aspect-[4/5] bg-[#F3F4F6]">
+                            {previewUrl ? (
+                              <img
+                                src={previewUrl}
+                                alt=""
+                                className="w-full h-full object-cover"
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).style.display = "none";
+                                }}
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-[#9CA3AF]">
+                                <PlatformLogo platform="linkedin" size={40} />
+                              </div>
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent pointer-events-none" />
+                            <span className="absolute top-2 left-2 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white">
+                              #{index + 1}
+                            </span>
+                            <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between text-xs font-medium text-white">
+                              <span>{formatNumber(post.like_count || 0)} reactions</span>
+                              <span>{formatNumber(post.comments_count || 0)} comments</span>
+                            </div>
+                          </div>
+                          <div className="p-3 space-y-2">
+                            <p className="text-sm text-[#111827] leading-snug min-h-[2.5rem]">
+                              {truncateText(post.caption, 100)}
+                            </p>
+                            <div className="flex items-center justify-between text-xs text-[#6B7280]">
+                              <span>{post.timestamp ? getDaysAgo(post.timestamp) : "—"}</span>
+                              <span className="font-medium text-[#111827]">
+                                {formatNumber(engagement)} engagement
+                              </span>
+                            </div>
+                          </div>
+                        </a>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
+
+          {currentProvider === 'linkedin' && !analyticsLoading && !linkedinAnalytics && !analyticsError && (
+            <Card className="p-8 text-center">
+              <p className="text-sm text-[#6B7280]">Loading LinkedIn analytics…</p>
+            </Card>
+          )}
+
           {currentProvider &&
-            !['youtube', 'instagram', 'facebook'].includes(currentProvider) &&
+            !['youtube', 'instagram', 'facebook', 'linkedin'].includes(currentProvider) &&
             !analyticsLoading && (
               <Card className="p-8 text-center">
                 <h3 className="text-lg font-semibold text-[#111827] mb-2">

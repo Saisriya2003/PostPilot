@@ -5,7 +5,7 @@ export type Page =
   | "dashboard" | "create-post" | "content-calendar"
   | "scheduled-posts" | "publishing-queue" | "analytics"
   | "connected-accounts" | "notifications" | "team" | "workspace"
-  | "settings" | "admin" | "oauth-success" | "oauth-error";
+  | "profile" | "settings" | "admin" | "oauth-success" | "oauth-error";
 
 export interface TeamMember {
   id: number;

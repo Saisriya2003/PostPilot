@@ -10,7 +10,12 @@ import asyncio
 
 from app.database.connection import get_db
 from app.models.base import SocialAccount, Platform, User, PlatformTypeEnum
-from app.services.analytics import YouTubeAnalyticsService, InstagramAnalyticsService, FacebookAnalyticsService
+from app.services.analytics import (
+    YouTubeAnalyticsService,
+    InstagramAnalyticsService,
+    FacebookAnalyticsService,
+    LinkedInAnalyticsService,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -130,6 +135,8 @@ async def get_unified_overview(
                     platform_data = await fetch_instagram_overview(account)
                 elif platform_type == "facebook":
                     platform_data = await fetch_facebook_overview(account)
+                elif platform_type == "linkedin":
+                    platform_data = await fetch_linkedin_overview(account, db)
                 else:
                     continue
                 
@@ -338,6 +345,70 @@ async def get_facebook_analytics(
         raise HTTPException(status_code=500, detail=str(e) or "Failed to load Facebook analytics")
 
 
+@router.get("/linkedin/{account_id}")
+async def get_linkedin_analytics(
+    account_id: int,
+    force_refresh: bool = Query(False, description="Force refresh cached data"),
+    db: Session = Depends(get_db)
+):
+    """
+    Get detailed LinkedIn analytics for a specific account
+
+    Returns: profile stats, posts, engagement metrics
+    """
+    try:
+        account = db.query(SocialAccount).filter(
+            SocialAccount.id == account_id,
+            SocialAccount.is_connected == True
+        ).first()
+
+        if not account:
+            raise HTTPException(status_code=404, detail="Account not found or not connected")
+
+        if account.platform.platform_type != PlatformTypeEnum.LINKEDIN:
+            raise HTTPException(status_code=400, detail="Account is not a LinkedIn account")
+
+        user_id = account.user_id
+        cache_key = get_cache_key(user_id, account_id, "linkedin")
+        if not force_refresh:
+            cached_data = get_cached_data(cache_key)
+            if cached_data:
+                return cached_data
+
+        access_token = account.access_token
+        member_id = account.account_id
+
+        async def _produce():
+            service = LinkedInAnalyticsService(
+                access_token=access_token,
+                member_id=member_id,
+                display_name=account.display_name,
+                username=account.username,
+                followers_count=account.followers_count or 0,
+                social_account_id=account.id,
+                db=db,
+            )
+            analytics = await service.get_comprehensive_analytics()
+            set_cached_data(cache_key, analytics)
+            return analytics
+
+        return await _coalesce_fetch(cache_key, _produce)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get LinkedIn analytics: {e}")
+        try:
+            for key, payload in list(analytics_cache.items()):
+                if key.endswith(f"_{account_id}") and key.startswith("linkedin_"):
+                    if payload.get("data"):
+                        logger.warning("Returning stale LinkedIn analytics cache after error")
+                        return payload["data"]
+        except Exception:
+            pass
+        raise HTTPException(status_code=500, detail=str(e) or "Failed to load LinkedIn analytics")
+
+
 @router.post("/refresh-cache")
 async def refresh_analytics_cache(
     user_id: int = Query(..., description="User ID"),
@@ -438,6 +509,39 @@ async def fetch_facebook_overview(account: SocialAccount) -> Dict[str, Any]:
         }
     except Exception as e:
         logger.error(f"Failed to fetch Facebook overview for account {account.id}: {e}")
+        return {
+            "followers": account.followers_count or 0,
+            "posts": 0,
+            "engagement": 0,
+        }
+
+
+async def fetch_linkedin_overview(account: SocialAccount, db: Session) -> Dict[str, Any]:
+    """Fetch LinkedIn overview data"""
+    try:
+        service = LinkedInAnalyticsService(
+            access_token=account.access_token,
+            member_id=account.account_id,
+            display_name=account.display_name,
+            username=account.username,
+            followers_count=account.followers_count or 0,
+            social_account_id=account.id,
+            db=db,
+        )
+        account_info = await service.get_account_info()
+        posts = await service.get_all_posts(limit=20)
+        engagement = service.calculate_engagement_metrics(posts)
+        return {
+            "followers": account_info.get("followers_count") or account.followers_count or 0,
+            "posts": engagement.get("post_count") or 0,
+            "engagement": engagement.get("total_engagement") or 0,
+            "total_likes": engagement.get("total_likes") or 0,
+            "total_comments": engagement.get("total_comments") or 0,
+            "username": account_info.get("username") or account.username,
+            "profile_picture": account_info.get("profile_picture"),
+        }
+    except Exception as e:
+        logger.error(f"Failed to fetch LinkedIn overview for account {account.id}: {e}")
         return {
             "followers": account.followers_count or 0,
             "posts": 0,

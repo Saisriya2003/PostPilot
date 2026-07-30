@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Page } from "@/shared/types";
 import { AppLayout } from "@/shared/components/layout/AppLayout";
+import { useAuth } from "@/features/auth/AuthContext";
 
 // Import Auth pages
 import { LoginPage, SignupPage, ForgotPasswordPage, TwoFAPage } from "@/features/auth";
@@ -21,25 +22,18 @@ import { AnalyticsPage } from "@/features/analytics";
 import { ConnectedAccountsPage, NotificationsPage, TeamPage } from "@/features/team";
 
 // Import Settings pages
-import { WorkspacePage, SettingsPage, AdminPage } from "@/features/settings";
+import { WorkspacePage, ProfilePage, AdminPage } from "@/features/settings";
 
 // Import OAuth pages
 import { OAuthSuccessPage } from "@/pages/OAuthSuccess";
 import { OAuthErrorPage } from "@/pages/OAuthError";
 
 export default function App() {
+  const { isAuthenticated, loading: authLoading, logout } = useAuth();
   const [page, setPage] = useState<Page>("login");
-  const navigate = (p: Page) => setPage(p);
+  const [bootstrapped, setBootstrapped] = useState(false);
 
-  // Check URL for OAuth callbacks
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (window.location.pathname === "/oauth-success") {
-      setPage("oauth-success" as Page);
-    } else if (window.location.pathname === "/oauth-error") {
-      setPage("oauth-error" as Page);
-    }
-  }, []);
+  const navigate = (p: Page) => setPage(p);
 
   const AUTH_PAGES: Page[] = [
     "login",
@@ -51,11 +45,44 @@ export default function App() {
     "session-expired",
   ];
 
+  // Check URL for OAuth callbacks
+  useEffect(() => {
+    if (window.location.pathname === "/oauth-success") {
+      setPage("oauth-success" as Page);
+    } else if (window.location.pathname === "/oauth-error") {
+      setPage("oauth-error" as Page);
+    }
+  }, []);
+
+  // Restore session → dashboard; otherwise stay on auth pages
+  useEffect(() => {
+    if (authLoading) return;
+    if (isAuthenticated) {
+      setPage((current) => (AUTH_PAGES.includes(current) ? "dashboard" : current));
+    } else {
+      setPage((current) => (AUTH_PAGES.includes(current) || current === "onboarding" ? current : "login"));
+    }
+    setBootstrapped(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, isAuthenticated]);
+
+  const handleLogout = () => {
+    logout();
+    setPage("login");
+  };
+
+  if (authLoading || !bootstrapped) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8F8F6]">
+        <div className="w-8 h-8 border-4 border-[#0F766E] border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
   const isAuth = AUTH_PAGES.includes(page);
   const isOnboarding = page === "onboarding";
   const isOAuthCallback = page === "oauth-success" || page === "oauth-error";
 
-  // Handle OAuth callback pages
   if (isOAuthCallback) {
     return page === "oauth-success" ? <OAuthSuccessPage /> : <OAuthErrorPage />;
   }
@@ -89,6 +116,10 @@ export default function App() {
     return <OnboardingPage navigate={navigate} />;
   }
 
+  if (!isAuthenticated) {
+    return <LoginPage navigate={navigate} />;
+  }
+
   const PAGE_TITLES: Record<string, string> = {
     dashboard: "Dashboard",
     "create-post": "Create Post",
@@ -99,7 +130,7 @@ export default function App() {
     notifications: "Notifications",
     team: "Team",
     workspace: "Workspace",
-    settings: "Settings",
+    profile: "Profile",
     admin: "Admin",
   };
 
@@ -115,7 +146,7 @@ export default function App() {
       {page === "notifications" && <NotificationsPage navigate={navigate} />}
       {page === "team" && <TeamPage navigate={navigate} />}
       {page === "workspace" && <WorkspacePage navigate={navigate} />}
-      {page === "settings" && <SettingsPage navigate={navigate} />}
+      {page === "profile" && <ProfilePage navigate={navigate} onLogout={handleLogout} />}
       {page === "admin" && <AdminPage navigate={navigate} />}
     </AppLayout>
   );

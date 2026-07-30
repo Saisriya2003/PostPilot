@@ -30,7 +30,7 @@ from app.api.v1 import auth, users, posts, scheduler, media, analytics, social_a
 from app.api.v1 import analytics_new
 from app.database.connection import get_engine, close_db_connection, init_session_factory
 from app.database.mongo_connection import get_mongo_db, close_mongo_connection
-from app.database.init_db import init_postgres_db, init_mongodb, seed_default_platforms
+from app.database.init_db import init_postgres_db, init_mongodb, seed_default_platforms, seed_default_user
 
 # Configure logging
 logging.basicConfig(
@@ -106,6 +106,10 @@ async def startup_event():
         logger.info("Seeding default social media platforms...")
         seed_default_platforms()
         logger.info("Platforms seeded successfully")
+
+        logger.info("Seeding default user...")
+        seed_default_user()
+        logger.info("Default user ready")
 
         try:
             logger.info("Initializing MongoDB...")

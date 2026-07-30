@@ -56,10 +56,20 @@ interface AvatarProps {
   initials: string;
   color: string;
   size?: "sm" | "md" | "lg";
+  src?: string | null;
 }
 
-export function Avatar({ initials, color, size = "md" }: AvatarProps) {
+export function Avatar({ initials, color, size = "md", src }: AvatarProps) {
   const s = { sm: "w-7 h-7 text-xs", md: "w-9 h-9 text-sm", lg: "w-11 h-11 text-base" };
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={initials}
+        className={`${s[size]} rounded-full object-cover flex-shrink-0`}
+      />
+    );
+  }
   return (
     <div
       className={`${s[size]} rounded-full flex items-center justify-center font-semibold text-white flex-shrink-0`}

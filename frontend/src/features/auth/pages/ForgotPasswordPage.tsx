@@ -19,7 +19,7 @@ export function ForgotPasswordPage({ navigate }: { navigate: (p: Page) => void }
             <h1 className="text-2xl font-semibold text-[#111827] mb-1">Reset your password</h1>
             <p className="text-sm text-[#6B7280] mb-8">We'll send a reset link to your email address.</p>
             <form className="flex flex-col gap-4" onSubmit={e => { e.preventDefault(); setSent(true); }}>
-              <Input label="Work email" type="email" placeholder="you@company.com" />
+              <Input label="Mail" type="email" placeholder="you@company.com" />
               <Btn variant="primary" size="lg" type="submit" className="w-full justify-center">Send reset link</Btn>
             </form>
           </>
