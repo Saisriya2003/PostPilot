@@ -16,15 +16,20 @@ export function SignupPage({ navigate }: { navigate: (p: Page) => void }) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const mail = email.trim().toLowerCase();
+    if (!mail.endsWith("@gmail.com") && !mail.endsWith("@googlemail.com")) {
+      setError("Only Gmail addresses (@gmail.com) can create an account");
+      return;
+    }
     setLoading(true);
     try {
       await signup({
-        email: email.trim(),
+        email: mail,
         password,
         first_name: firstName.trim(),
         last_name: lastName.trim(),
       });
-      navigate("onboarding");
+      navigate("dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Signup failed");
     } finally {
@@ -44,8 +49,7 @@ export function SignupPage({ navigate }: { navigate: (p: Page) => void }) {
           </div>
           <span className="font-semibold text-[#111827]">PostPilot</span>
         </div>
-        <h1 className="text-2xl font-semibold text-[#111827] mb-1">Create your account</h1>
-        <p className="text-sm text-[#6B7280] mb-8">14-day free trial · No credit card required</p>
+        <h1 className="text-2xl font-semibold text-[#111827] mb-8">Create your account</h1>
 
         {error && (
           <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -59,11 +63,12 @@ export function SignupPage({ navigate }: { navigate: (p: Page) => void }) {
             <Input label="Last name" placeholder="Chen" value={lastName} onChange={setLastName} />
           </div>
           <Input
-            label="Mail"
+            label="Gmail"
             type="email"
-            placeholder="you@company.com"
+            placeholder="you@gmail.com"
             value={email}
             onChange={setEmail}
+            hint="Only @gmail.com addresses are allowed"
           />
           <Input
             label="Password"

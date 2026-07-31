@@ -126,10 +126,10 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
     fetchAllAccounts();
   }, []);
 
-  // Fetch analytics when account selection changes
+  // Fetch analytics when account selection changes (force refresh so LinkedIn/DB posts aren't stale)
   useEffect(() => {
     if (selectedAccountId && selectedAccountData) {
-      fetchAccountAnalytics(false);
+      fetchAccountAnalytics(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAccountId]);
@@ -1047,10 +1047,20 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
           )}
 
           {/* LinkedIn Analytics */}
-          {currentProvider === 'linkedin' && linkedinAnalytics && (
+          {currentProvider === 'linkedin' && linkedinAnalytics && (() => {
+            const liPosts =
+              (linkedinAnalytics.top_posts?.length
+                ? linkedinAnalytics.top_posts
+                : linkedinAnalytics.media_posts) || [];
+            const liPostCount =
+              liPosts.length ||
+              linkedinAnalytics.engagement_metrics?.post_count ||
+              linkedinAnalytics.account?.media_count ||
+              0;
+            return (
             <div className="flex flex-col gap-6">
               {linkedinAnalytics.permission_notice && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                <div className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-3 text-sm text-[#1D4ED8]">
                   {linkedinAnalytics.permission_notice}
                 </div>
               )}
@@ -1071,7 +1081,7 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
                       {linkedinAnalytics.account.username || "LinkedIn"}
                     </p>
                     <p className="text-sm text-[#6B7280]">
-                      LinkedIn overview · {linkedinAnalytics.engagement_metrics.post_count || linkedinAnalytics.top_posts?.length || 0} posts analyzed
+                      LinkedIn overview · {liPostCount} posts analyzed
                     </p>
                   </div>
                   {linkedinAnalytics.last_updated && (
@@ -1086,26 +1096,26 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
                 {[
                   {
                     label: "Followers",
-                    value: formatNumber(linkedinAnalytics.account.followers_count),
-                    hint: "Stored follower count",
+                    value: formatNumber(linkedinAnalytics.account.followers_count || 0),
+                    hint: "Not provided by LinkedIn for member accounts",
                     icon: Users2,
                   },
                   {
                     label: "Posts",
-                    value: formatNumber(linkedinAnalytics.account.media_count || linkedinAnalytics.engagement_metrics.post_count),
-                    hint: "Analyzed published posts",
+                    value: formatNumber(liPostCount),
+                    hint: "Posts published from PostPilot",
                     icon: Video,
                   },
                   {
                     label: "Total reactions",
-                    value: formatNumber(linkedinAnalytics.engagement_metrics.total_likes),
-                    hint: "Across analyzed posts",
+                    value: formatNumber(linkedinAnalytics.engagement_metrics?.total_likes || 0),
+                    hint: "May be 0 without LinkedIn analytics access",
                     icon: ThumbsUp,
                   },
                   {
                     label: "Total comments",
-                    value: formatNumber(linkedinAnalytics.engagement_metrics.total_comments),
-                    hint: "Across analyzed posts",
+                    value: formatNumber(linkedinAnalytics.engagement_metrics?.total_comments || 0),
+                    hint: "May be 0 without LinkedIn analytics access",
                     icon: MessageSquare,
                   },
                 ].map((metric) => (
@@ -1159,13 +1169,13 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
                     Ranked by reactions + comments + shares from the last 30 days
                   </p>
                 </div>
-                {linkedinAnalytics.top_posts.length === 0 ? (
+                {liPosts.length === 0 ? (
                   <p className="text-sm text-[#6B7280]">
                     No posts found yet. Publish to LinkedIn from PostPilot to see analytics here.
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {linkedinAnalytics.top_posts.slice(0, 9).map((post, index) => {
+                    {liPosts.slice(0, 9).map((post, index) => {
                       const previewUrl = post.thumbnail_url || post.media_url || "";
                       const engagement =
                         post.total_engagement ??
@@ -1222,7 +1232,8 @@ export function AnalyticsPageNew({ navigate }: { navigate: (p: Page) => void }) 
                 )}
               </Card>
             </div>
-          )}
+            );
+          })()}
 
           {currentProvider === 'linkedin' && !analyticsLoading && !linkedinAnalytics && !analyticsError && (
             <Card className="p-8 text-center">

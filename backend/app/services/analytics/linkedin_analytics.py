@@ -110,13 +110,12 @@ class LinkedInAnalyticsService:
         # Attach notice on empty API results for UI
         if not api_posts and db_posts:
             self._last_permission_notice = (
-                "LinkedIn API did not return member posts (token may lack read access). "
-                "Showing posts published from PostPilot instead."
+                "LinkedIn doesn’t allow reading your full post history with the current app permissions. "
+                "Showing posts you’ve published from PostPilot. Reactions may stay at 0."
             )
         elif not api_posts and not db_posts:
-            self._last_permission_notice = permission_notice or (
-                "No LinkedIn posts found. Publish from PostPilot or ensure your LinkedIn app "
-                "has permission to read member posts."
+            self._last_permission_notice = (
+                "No LinkedIn posts found yet. Publish a post to LinkedIn from PostPilot to see it here."
             )
         else:
             self._last_permission_notice = None
@@ -129,14 +128,20 @@ class LinkedInAnalyticsService:
         try:
             rows = (
                 self.db.query(PostPlatform)
-                .filter(
-                    PostPlatform.social_account_id == self.social_account_id,
-                    PostPlatform.status == PostStatusEnum.PUBLISHED,
-                )
+                .filter(PostPlatform.social_account_id == self.social_account_id)
                 .order_by(PostPlatform.published_at.desc())
-                .limit(limit)
+                .limit(limit * 3)
                 .all()
             )
+            # Prefer published rows; keep others if nothing published yet
+            published = [
+                r
+                for r in rows
+                if r.status == PostStatusEnum.PUBLISHED
+                or str(getattr(r.status, "value", r.status)).lower() == "published"
+                or bool(r.external_post_id)
+            ]
+            rows = (published or rows)[:limit]
             posts: List[Dict[str, Any]] = []
             for row in rows:
                 post = row.post

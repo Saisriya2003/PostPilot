@@ -34,7 +34,9 @@ class MetaClient:
         'instagram_manage_insights',
         'pages_show_list',
         'pages_read_engagement',
+        'pages_manage_posts',
         'pages_manage_metadata',
+        'business_management',
         'public_profile',
     ]
     # Backward-compatible union used when platform is unspecified
@@ -100,20 +102,19 @@ class MetaClient:
             'redirect_uri': self.redirect_uri,
             'scope': ','.join(self.SCOPES),
             'response_type': 'code',
+            # Force Meta login again so users can pick/switch Facebook/Instagram account
+            'auth_type': 'reauthenticate,rerequest' if rerequest else 'reauthenticate',
         }
-        # Without this, Meta silently skips previously declined permissions
-        if rerequest:
-            params['auth_type'] = 'rerequest'
         
         if state:
             params['state'] = state
         
         auth_url = f"{self.AUTH_URL}?{urlencode(params)}"
         logger.info(
-            "Generated Meta authorization URL for platform=%s scopes=%s rerequest=%s",
+            "Generated Meta authorization URL for platform=%s scopes=%s auth_type=%s",
             self.platform,
             ",".join(self.SCOPES),
-            rerequest,
+            params.get('auth_type'),
         )
         return auth_url
     

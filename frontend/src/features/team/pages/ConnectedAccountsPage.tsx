@@ -27,22 +27,26 @@ export function ConnectedAccountsPage({ navigate }: { navigate: (p: Page) => voi
   const [feedback, setFeedback] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const showFeedback = (message: string) => {
+  const showFeedback = (message: string, ms = 6000) => {
     setFeedback(message);
-    setTimeout(() => setFeedback(null), 3000);
+    setTimeout(() => setFeedback(null), ms);
   };
 
   useEffect(() => {
     fetchAccounts();
 
     const handleMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || typeof data !== "object") return;
 
-      if (event.data.type === "oauth-success") {
-        showFeedback(`${event.data.provider} account connected successfully!`);
+      if (data.type === "oauth-success") {
+        const label = platformDisplayName(String(data.provider || "account"));
+        showFeedback(`${label} connected${data.username ? `: ${data.username}` : ""}`);
         fetchAccounts();
-      } else if (event.data.type === "oauth-error") {
-        showFeedback(`Failed to connect ${event.data.provider}: ${event.data.error}`);
+      } else if (data.type === "oauth-error") {
+        const err = data.error || data.message || "Unknown error";
+        showFeedback(`Failed to connect ${data.provider || "account"}: ${err}`, 15000);
+        fetchAccounts();
       }
     };
 
@@ -99,9 +103,27 @@ export function ConnectedAccountsPage({ navigate }: { navigate: (p: Page) => voi
       const data = await response.json();
 
       if (response.ok) {
-        showFeedback(`Opening ${provider} authorization...`);
-        window.open(data.authorization_url, "_blank", "width=600,height=700");
-        setTimeout(() => fetchAccounts(), 5000);
+        const label = platformDisplayName(provider);
+        showFeedback(`Sign in with your ${label} account in the popup window…`);
+        const popup = window.open(
+          data.authorization_url,
+          `${provider}_oauth`,
+          "width=600,height=720,menubar=no,toolbar=no,status=no"
+        );
+        if (!popup) {
+          showFeedback("Popup blocked — allow popups for this site, then try again.");
+          return;
+        }
+        popup.focus();
+        // Refresh list after user finishes OAuth (or closes popup)
+        const timer = window.setInterval(() => {
+          if (popup.closed) {
+            window.clearInterval(timer);
+            fetchAccounts();
+            showFeedback(`${label} connection updated. Refresh if it doesn't appear yet.`);
+          }
+        }, 1000);
+        window.setTimeout(() => window.clearInterval(timer), 120000);
       } else {
         const errorMsg = data.error || `Failed to initiate ${provider} connection`;
         showFeedback(`Error: ${errorMsg}`);

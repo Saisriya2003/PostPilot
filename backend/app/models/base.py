@@ -58,6 +58,8 @@ class NotificationTypeEnum(str, enum.Enum):
     ACCOUNT_DISCONNECTED = "account_disconnected"
     TEAM_INVITE = "team_invite"
     ANALYTICS_REPORT = "analytics_report"
+    USER_LOGIN = "user_login"
+    USER_SIGNUP = "user_signup"
 
 # ========================
 # ASSOCIATION TABLES

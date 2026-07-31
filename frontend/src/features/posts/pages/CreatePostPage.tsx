@@ -1,5 +1,6 @@
 import { useRef, useState, useEffect, type ReactNode } from "react";
 import { Page } from "@/shared/types";
+import { getAuthUserId } from "@/features/auth/api";
 import { Btn, Card, PlatformLogo } from "@/shared/components/primitives";
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Heart, MessageCircle, MoreHorizontal, Play, RefreshCw, Send, Share2, Sparkles, ThumbsUp, Upload, Bookmark } from "lucide-react";
 
@@ -343,8 +344,7 @@ export function CreatePostPage({ navigate }: { navigate: (p: Page) => void }) {
 
   const fetchConnectedAccounts = async () => {
     try {
-      // TODO: Get actual user_id from auth context/session
-      const userId = 1; // Changed from 2 to 1 - YouTube account is connected to user 1
+      const userId = getAuthUserId();
       const response = await fetch(`http://127.0.0.1:8000/api/v1/social-accounts/?user_id=${userId}`);
       if (response.ok) {
         const accounts = await response.json();
@@ -632,7 +632,7 @@ export function CreatePostPage({ navigate }: { navigate: (p: Page) => void }) {
       const uploadResult = await uploadResponse.json();
 
       showFeedback("Creating post...");
-      const userId = accountsToUse[0]?.user_id || 1;
+      const userId = getAuthUserId() || accountsToUse[0]?.user_id;
       const firstPlatform = selectedPlatforms[0];
       const caption = stripHashtagsFromCaption(
         platformCaptions[firstPlatform] || videoAnalysis?.caption || ""

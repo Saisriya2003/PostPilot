@@ -58,6 +58,8 @@ class LinkedInClient:
             'client_id': self.client_id,
             'redirect_uri': self.redirect_uri,
             'scope': ' '.join(self.SCOPES),
+            # Force LinkedIn to show login / account choice (don't silently reuse session)
+            'prompt': 'login',
         }
         
         if state:

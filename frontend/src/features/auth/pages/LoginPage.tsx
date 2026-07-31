@@ -14,9 +14,14 @@ export function LoginPage({ navigate }: { navigate: (p: Page) => void }) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const mail = email.trim().toLowerCase();
+    if (!mail.endsWith("@gmail.com") && !mail.endsWith("@googlemail.com")) {
+      setError("Only Gmail addresses (@gmail.com) can sign in");
+      return;
+    }
     setLoading(true);
     try {
-      await login(email.trim(), password);
+      await login(mail, password);
       navigate("dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
@@ -76,9 +81,9 @@ export function LoginPage({ navigate }: { navigate: (p: Page) => void }) {
 
           <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
             <Input
-              label="Mail"
+              label="Gmail"
               type="email"
-              placeholder="you@company.com"
+              placeholder="you@gmail.com"
               value={email}
               onChange={setEmail}
             />
@@ -114,8 +119,7 @@ export function LoginPage({ navigate }: { navigate: (p: Page) => void }) {
           </form>
 
           <p className="text-center text-xs text-[#9CA3AF] mt-4">
-            Demo: <span className="text-[#6B7280]">admin@example.com</span> /{" "}
-            <span className="text-[#6B7280]">Admin123!</span>
+            Use a Gmail address (<span className="text-[#6B7280]">@gmail.com</span>) only
           </p>
 
           <p className="text-center text-sm text-[#6B7280] mt-6">

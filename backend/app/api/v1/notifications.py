@@ -17,7 +17,9 @@ def get_notifications(
     db: Session = Depends(get_db),
 ):
     try:
+        svc.ensure_notification_enum_values(db)
         if sync:
+            # Only backfills THIS user's real posts/accounts — never demo/other users
             svc.sync_from_recent_activity(db, user_id)
         items = svc.list_notifications(db, user_id, unread_only=unread_only, limit=limit)
         return {

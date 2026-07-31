@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { Page } from "@/shared/types";
+import { getAuthUserId } from "@/features/auth/api";
 import { Btn, Card, SectionHeader } from "@/shared/components/primitives";
 import { AlertTriangle, CheckCircle, Inbox, Info, RefreshCw, XCircle } from "lucide-react";
 
@@ -44,8 +45,9 @@ export function NotificationsPage({ navigate }: { navigate: (p: Page) => void })
   const fetchNotifications = useCallback(async () => {
     setLoading(true);
     try {
+      const userId = getAuthUserId();
       const response = await fetch(
-        "http://127.0.0.1:8000/api/v1/notifications/?user_id=1&limit=50&sync=true"
+        `http://127.0.0.1:8000/api/v1/notifications/?user_id=${userId}&limit=50&sync=true`
       );
       if (!response.ok) throw new Error("Failed to load notifications");
       const data = await response.json();
@@ -71,7 +73,8 @@ export function NotificationsPage({ navigate }: { navigate: (p: Page) => void })
     setNotifs((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
     setUnread((c) => Math.max(0, c - 1));
     try {
-      await fetch(`http://127.0.0.1:8000/api/v1/notifications/${id}/read?user_id=1`, {
+      const userId = getAuthUserId();
+      await fetch(`http://127.0.0.1:8000/api/v1/notifications/${id}/read?user_id=${userId}`, {
         method: "POST",
       });
       const nextUnread = Math.max(0, unread - 1);
@@ -86,7 +89,8 @@ export function NotificationsPage({ navigate }: { navigate: (p: Page) => void })
     setUnread(0);
     window.dispatchEvent(new CustomEvent("notifications:unread", { detail: 0 }));
     try {
-      await fetch("http://127.0.0.1:8000/api/v1/notifications/mark-all-read?user_id=1", {
+      const userId = getAuthUserId();
+      await fetch(`http://127.0.0.1:8000/api/v1/notifications/mark-all-read?user_id=${userId}`, {
         method: "POST",
       });
     } catch {

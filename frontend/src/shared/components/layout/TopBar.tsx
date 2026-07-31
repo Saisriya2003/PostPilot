@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Search, Bell } from "lucide-react";
 import { Page } from "@/shared/types";
+import { getAuthUserId } from "@/features/auth/api";
 import { Avatar } from "../primitives";
 import { useProfileDisplay } from "@/shared/hooks/useProfileDisplay";
 import { NotificationDropdown } from "./NotificationDropdown";
@@ -26,7 +27,10 @@ export function TopBar({ title, navigate, notifCount, actions }: TopBarProps) {
     let cancelled = false;
     const load = async () => {
       try {
-        const res = await fetch("http://127.0.0.1:8000/api/v1/notifications/unread-count?user_id=1");
+        const userId = getAuthUserId();
+        const res = await fetch(
+          `http://127.0.0.1:8000/api/v1/notifications/unread-count?user_id=${userId}`
+        );
         if (!res.ok) return;
         const data = await res.json();
         if (!cancelled) setUnread(data.unread_count || 0);

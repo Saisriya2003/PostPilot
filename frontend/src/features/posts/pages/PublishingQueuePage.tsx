@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { Page } from "@/shared/types";
+import { getAuthUserId } from "@/features/auth/api";
 import { Btn, StatusBadge, Card, SectionHeader, PlatformLogo } from "@/shared/components/primitives";
 import {
   Archive,
@@ -92,15 +93,16 @@ export function PublishingQueuePage({ navigate }: { navigate: (p: Page) => void 
   const fetchPosts = useCallback(async (tab: PostTab = activeTab) => {
     setLoading(true);
     try {
+      const userId = getAuthUserId();
       const status = TAB_STATUS[tab];
       // Drafts also lists failed posts (unfinished). Archived is archived only.
       const fetchUrls =
         tab === "Drafts"
           ? [
-              `http://127.0.0.1:8000/api/v1/posts/?status=draft&user_id=1&limit=100`,
-              `http://127.0.0.1:8000/api/v1/posts/?status=failed&user_id=1&limit=100`,
+              `http://127.0.0.1:8000/api/v1/posts/?status=draft&user_id=${userId}&limit=100`,
+              `http://127.0.0.1:8000/api/v1/posts/?status=failed&user_id=${userId}&limit=100`,
             ]
-          : [`http://127.0.0.1:8000/api/v1/posts/?status=${status}&user_id=1&limit=100`];
+          : [`http://127.0.0.1:8000/api/v1/posts/?status=${status}&user_id=${userId}&limit=100`];
 
       const results = await Promise.all(
         fetchUrls.map(async (url) => {
@@ -130,6 +132,7 @@ export function PublishingQueuePage({ navigate }: { navigate: (p: Page) => void 
 
   const fetchCounts = useCallback(async () => {
     try {
+      const userId = getAuthUserId();
       const next: Record<PostTab, number> = {
         Scheduled: 0,
         Published: 0,
@@ -140,10 +143,10 @@ export function PublishingQueuePage({ navigate }: { navigate: (p: Page) => void 
         (Object.keys(TAB_STATUS) as PostTab[]).map(async (tab) => {
           if (tab === "Drafts") {
             const [drafts, failed] = await Promise.all([
-              fetch(`http://127.0.0.1:8000/api/v1/posts/?status=draft&user_id=1&limit=100`).then((r) =>
+              fetch(`http://127.0.0.1:8000/api/v1/posts/?status=draft&user_id=${userId}&limit=100`).then((r) =>
                 r.ok ? r.json() : []
               ),
-              fetch(`http://127.0.0.1:8000/api/v1/posts/?status=failed&user_id=1&limit=100`).then((r) =>
+              fetch(`http://127.0.0.1:8000/api/v1/posts/?status=failed&user_id=${userId}&limit=100`).then((r) =>
                 r.ok ? r.json() : []
               ),
             ]);
@@ -152,7 +155,7 @@ export function PublishingQueuePage({ navigate }: { navigate: (p: Page) => void 
           }
           const status = TAB_STATUS[tab];
           const response = await fetch(
-            `http://127.0.0.1:8000/api/v1/posts/?status=${status}&user_id=1&limit=100`
+            `http://127.0.0.1:8000/api/v1/posts/?status=${status}&user_id=${userId}&limit=100`
           );
           if (!response.ok) return;
           const data = await response.json();

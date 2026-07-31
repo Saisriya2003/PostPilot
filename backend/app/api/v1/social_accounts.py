@@ -2,7 +2,7 @@
 Social accounts API endpoints for OAuth connection and management
 """
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse, JSONResponse
+from fastapi.responses import RedirectResponse, JSONResponse, HTMLResponse
 from sqlalchemy.orm import Session
 from typing import Optional, Dict, Any
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
@@ -10,6 +10,8 @@ import logging
 import os
 import secrets
 import inspect
+import html
+import json
 from datetime import datetime, timedelta
 
 from app.database.connection import get_db
@@ -48,6 +50,64 @@ _state_serializer = URLSafeTimedSerializer(_OAUTH_STATE_SECRET)
 
 def make_state_token(data: Dict[str, Any]) -> str:
     return _state_serializer.dumps(data)
+
+
+def _oauth_result_page(
+    *,
+    success: bool,
+    provider: str,
+    username: str,
+    message: str,
+    status_code: int = 200,
+) -> HTMLResponse:
+    """Popup-friendly result page that notifies the opener and closes."""
+    payload = {
+        "type": "oauth-success" if success else "oauth-error",
+        "provider": provider,
+        "username": username,
+        "error": None if success else message,
+        "message": message,
+    }
+    title = "Connected" if success else "Connection failed"
+    color = "#0F766E" if success else "#B91C1C"
+    safe_message = html.escape(message or "")
+    safe_provider = html.escape(provider or "")
+    safe_username = html.escape(username or "")
+    payload_json = json.dumps(payload)
+    body = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>{title}</title>
+  <style>
+    body {{ font-family: system-ui, sans-serif; background:#F8F8F6; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; }}
+    .card {{ background:white; border-radius:16px; padding:28px; width:min(420px, 92vw); text-align:center; box-shadow:0 8px 30px rgba(0,0,0,.08); }}
+    h1 {{ margin:0 0 8px; color:#111827; font-size:22px; }}
+    p {{ color:#6B7280; margin:0 0 8px; line-height:1.45; }}
+    .ok {{ color:{color}; font-weight:600; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 class="ok">{title}</h1>
+    <p><strong>{safe_provider}</strong>{f' · {safe_username}' if username else ''}</p>
+    <p>{safe_message}</p>
+    <p style="font-size:13px;color:#9CA3AF">This window will close automatically…</p>
+  </div>
+  <script>
+    (function () {{
+      var payload = {payload_json};
+      try {{
+        if (window.opener && !window.opener.closed) {{
+          window.opener.postMessage(payload, "*");
+        }}
+      }} catch (e) {{}}
+      setTimeout(function () {{ window.close(); }}, 1600);
+    }})();
+  </script>
+</body>
+</html>"""
+    return HTMLResponse(content=body, status_code=status_code)
 
 
 def load_state_token(token: str) -> Dict[str, Any]:
@@ -379,14 +439,47 @@ async def oauth_callback(
             # For Meta platforms, get pages first
             pages = await client.get_user_pages(access_token)
             if not pages:
-                raise HTTPException(status_code=400, detail="No Facebook pages found. You need a Facebook Page to connect Instagram Business account.")
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "No Facebook Pages were returned for the Facebook account you signed in with. "
+                        "Instagram/Facebook reconnect requires a Facebook Page you manage, with an "
+                        "Instagram Business/Creator account linked to that Page. "
+                        "In the Facebook permission popup, grant access to your Page(s). "
+                        "If your Meta app is in Development mode, add this Facebook user as an Admin/Tester."
+                    ),
+                )
             
-            # Use first page (in production, let user select)
+            # Prefer a page that already has Instagram linked when connecting Instagram
             page = pages[0]
             page_access_token = page['access_token']
             
             if provider == "instagram":
-                account_info = await client.get_instagram_account(page['id'], page_access_token)
+                account_info = None
+                last_ig_err = None
+                for candidate in pages:
+                    try:
+                        account_info = await client.get_instagram_account(
+                            candidate["id"], candidate["access_token"]
+                        )
+                        page = candidate
+                        page_access_token = candidate["access_token"]
+                        break
+                    except Exception as ig_err:
+                        last_ig_err = ig_err
+                        continue
+                if account_info is None:
+                    page_names = ", ".join(
+                        p.get("name") or p.get("id") or "?" for p in pages[:5]
+                    )
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            "None of your Facebook Pages have a linked Instagram Business/Creator account "
+                            f"(checked: {page_names}). Link Instagram in Meta Business Suite, then reconnect. "
+                            f"({last_ig_err})"
+                        ),
+                    )
                 account_id = account_info["account_id"]
                 username = account_info["username"]
                 display_name = account_info.get("name", username)
@@ -439,21 +532,25 @@ async def oauth_callback(
             token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
         
         if existing_account:
-            # Update existing account
+            # Re-bind account to the user who just completed OAuth
+            existing_account.user_id = user_id
             existing_account.access_token = access_token
             existing_account.refresh_token = refresh_token
             existing_account.token_expires_at = token_expires_at
             existing_account.is_connected = True
+            existing_account.is_active = True
             existing_account.last_synced = datetime.utcnow()
             existing_account.username = username
             existing_account.display_name = display_name
             existing_account.avatar_url = avatar_url
             existing_account.followers_count = followers_count
+            if account_info is not None:
+                existing_account.account_metadata = account_info
             
             db.commit()
             db.refresh(existing_account)
             
-            logger.info(f"Updated existing {provider} account for user {user_id}")
+            logger.info(f"Updated existing {provider} account and assigned to user {user_id}")
             account = existing_account
         else:
             # Create new account
@@ -480,31 +577,51 @@ async def oauth_callback(
             
             logger.info(f"Created new {provider} account for user {user_id}")
             account = new_account
+
+        try:
+            from app.services import notification_service as notification_service
+
+            notification_service.notify_account_connected(
+                db,
+                user_id=user_id,
+                provider=provider,
+                username=username,
+                account_id=account.id,
+            )
+        except Exception as notif_err:
+            logger.warning("Failed to create account-connected notification: %s", notif_err)
         
         # Clean up state after successful handling
         oauth_state_store.pop(state, None)
 
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "connected",
-                "provider": provider,
-                "username": username,
-                "message": "OAuth connection successful. You can close this tab."
-            }
+        return _oauth_result_page(
+            success=True,
+            provider=provider,
+            username=username,
+            message=f"Your {provider} account is connected.",
         )
         
+    except HTTPException as e:
+        detail = e.detail if isinstance(e.detail, str) else str(e.detail)
+        logger.error("OAuth callback failed for %s: %s", provider, detail)
+        oauth_state_store.pop(state, None)
+        return _oauth_result_page(
+            success=False,
+            provider=provider or "unknown",
+            username="",
+            message=detail,
+            status_code=400,
+        )
     except Exception as e:
         logger.error(f"OAuth callback failed for {provider}: {e}", exc_info=True)
         # Ensure state is removed on errors to avoid reuse
         oauth_state_store.pop(state, None)
-        return JSONResponse(
+        return _oauth_result_page(
+            success=False,
+            provider=provider or "unknown",
+            username="",
+            message=str(e),
             status_code=500,
-            content={
-                "status": "error",
-                "provider": provider,
-                "error": str(e)
-            }
         )
 
 

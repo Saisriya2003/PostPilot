@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Page } from "@/shared/types";
+import { getAuthUserId } from "@/features/auth/api";
 import {
   AlertTriangle,
   CheckCircle,
@@ -71,8 +72,9 @@ export function NotificationDropdown({
   const fetchNotifications = useCallback(async () => {
     setLoading(true);
     try {
+      const userId = getAuthUserId();
       const response = await fetch(
-        "http://127.0.0.1:8000/api/v1/notifications/?user_id=1&limit=20&sync=true"
+        `http://127.0.0.1:8000/api/v1/notifications/?user_id=${userId}&limit=20&sync=true`
       );
       if (!response.ok) throw new Error("Failed to load");
       const data = await response.json();
@@ -113,7 +115,8 @@ export function NotificationDropdown({
     setNotifs((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
     if (wasUnread) setUnreadBoth(Math.max(0, unread - 1));
     try {
-      await fetch(`http://127.0.0.1:8000/api/v1/notifications/${id}/read?user_id=1`, {
+      const userId = getAuthUserId();
+      await fetch(`http://127.0.0.1:8000/api/v1/notifications/${id}/read?user_id=${userId}`, {
         method: "POST",
       });
     } catch {
@@ -125,7 +128,8 @@ export function NotificationDropdown({
     setNotifs((prev) => prev.map((n) => ({ ...n, read: true })));
     setUnreadBoth(0);
     try {
-      await fetch("http://127.0.0.1:8000/api/v1/notifications/mark-all-read?user_id=1", {
+      const userId = getAuthUserId();
+      await fetch(`http://127.0.0.1:8000/api/v1/notifications/mark-all-read?user_id=${userId}`, {
         method: "POST",
       });
     } catch {
@@ -135,8 +139,17 @@ export function NotificationDropdown({
 
   const handleAction = (n: UiNotification) => {
     onClose();
-    if (n.type === "warning" || n.notification_type === "account_disconnected") {
+    if (
+      n.type === "warning" ||
+      n.notification_type === "account_disconnected" ||
+      n.notification_type === "account_connected" ||
+      n.notification_type === "user_signup"
+    ) {
       navigate("connected-accounts");
+      return;
+    }
+    if (n.notification_type === "user_login") {
+      navigate("dashboard");
       return;
     }
     navigate("publishing-queue");

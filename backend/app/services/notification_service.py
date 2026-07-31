@@ -53,6 +53,8 @@ def serialize_notification(n: Notification) -> Dict[str, Any]:
         "team_invite": "info",
         "analytics_report": "info",
         "comment_received": "info",
+        "user_login": "info",
+        "user_signup": "success",
     }.get(ntype, "info")
 
     return {
@@ -226,6 +228,81 @@ def sync_from_recent_activity(db: Session, user_id: int, days: int = 14) -> int:
     if created:
         db.commit()
     return created
+
+
+def ensure_notification_enum_values(db: Session) -> None:
+    """Add newer notification enum values on Postgres if missing."""
+    from sqlalchemy import text
+
+    for value in ("user_login", "user_signup"):
+        try:
+            db.execute(text(f"ALTER TYPE notificationtypeenum ADD VALUE IF NOT EXISTS '{value}'"))
+            db.commit()
+        except Exception:
+            db.rollback()
+
+
+def notify_user_signup(db: Session, user_id: int, *, name: Optional[str] = None) -> None:
+    greet = f"Welcome{f', {name}' if name else ''}!"
+    create_notification(
+        db,
+        user_id=user_id,
+        notification_type=NotificationTypeEnum.USER_SIGNUP,
+        title="Account created",
+        message=f"{greet} Your PostPilot account is ready. Connect a social account to start posting.",
+        action_url="/connected-accounts",
+        related_entity_type="user",
+        related_entity_id=user_id,
+    )
+
+
+def notify_user_login(db: Session, user_id: int, *, throttle_minutes: int = 30) -> None:
+    """Create a login notification, throttled so rapid reloads don't spam."""
+    since = datetime.utcnow() - timedelta(minutes=throttle_minutes)
+    recent = (
+        db.query(Notification)
+        .filter(
+            Notification.user_id == user_id,
+            Notification.notification_type == NotificationTypeEnum.USER_LOGIN,
+            Notification.created_at >= since,
+        )
+        .first()
+    )
+    if recent:
+        return
+    create_notification(
+        db,
+        user_id=user_id,
+        notification_type=NotificationTypeEnum.USER_LOGIN,
+        title="Signed in",
+        message="You signed in to PostPilot.",
+        action_url="/dashboard",
+        related_entity_type="user",
+        related_entity_id=user_id,
+    )
+
+
+def notify_account_connected(
+    db: Session,
+    *,
+    user_id: int,
+    provider: str,
+    username: str,
+    account_id: int,
+) -> None:
+    label = (provider or "social").capitalize()
+    handle = f"@{username}" if username and not str(username).startswith("@") else (username or label)
+    create_notification(
+        db,
+        user_id=user_id,
+        notification_type=NotificationTypeEnum.ACCOUNT_CONNECTED,
+        title=f"{label} connected",
+        message=f"Your {label} account ({handle}) is connected.",
+        action_url="/connected-accounts",
+        related_entity_type="account",
+        related_entity_id=account_id,
+        metadata={"provider": provider, "username": username},
+    )
 
 
 def notify_post_scheduled(db: Session, post: Post) -> None:

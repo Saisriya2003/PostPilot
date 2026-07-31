@@ -104,16 +104,39 @@ async def get_unified_overview(
             SocialAccount.user_id == user_id,
             SocialAccount.is_connected == True
         ).all()
+
+        # PostPilot-owned activity for this login (authoritative for "posts done")
+        from app.models.base import Post, PostStatusEnum
+
+        local_posts = db.query(Post).filter(Post.user_id == user_id).all()
+        local_published = sum(
+            1
+            for p in local_posts
+            if p.status == PostStatusEnum.PUBLISHED
+            or str(getattr(p.status, "value", p.status)).lower() == "published"
+        )
+        local_scheduled = sum(
+            1
+            for p in local_posts
+            if p.status == PostStatusEnum.SCHEDULED
+            or str(getattr(p.status, "value", p.status)).lower() == "scheduled"
+        )
         
         if not accounts:
-            return {
+            overview = {
                 "total_followers": 0,
-                "total_posts": 0,
+                "total_posts": local_published,
                 "total_engagement": 0,
                 "connected_accounts_count": 0,
                 "platforms": {},
-                "message": "No connected accounts found"
+                "postpilot_published": local_published,
+                "postpilot_scheduled": local_scheduled,
+                "postpilot_total": len(local_posts),
+                "message": "No connected accounts found",
+                "last_updated": datetime.utcnow().isoformat(),
             }
+            set_cached_data(cache_key, overview)
+            return overview
         
         # Initialize overview data
         overview = {
@@ -121,7 +144,10 @@ async def get_unified_overview(
             "total_posts": 0,
             "total_engagement": 0,
             "connected_accounts_count": len(accounts),
-            "platforms": {}
+            "platforms": {},
+            "postpilot_published": local_published,
+            "postpilot_scheduled": local_scheduled,
+            "postpilot_total": len(local_posts),
         }
         
         # Fetch data from each platform
@@ -132,9 +158,9 @@ async def get_unified_overview(
                 if platform_type == "youtube":
                     platform_data = await fetch_youtube_overview(account)
                 elif platform_type == "instagram":
-                    platform_data = await fetch_instagram_overview(account)
+                    platform_data = await fetch_instagram_overview(account, db)
                 elif platform_type == "facebook":
-                    platform_data = await fetch_facebook_overview(account)
+                    platform_data = await fetch_facebook_overview(account, db)
                 elif platform_type == "linkedin":
                     platform_data = await fetch_linkedin_overview(account, db)
                 else:
@@ -158,7 +184,23 @@ async def get_unified_overview(
                 
             except Exception as e:
                 logger.error(f"Failed to fetch data for {platform_type} account {account.id}: {e}")
+                # Still list the account so dashboard stays dynamic for this user
+                if platform_type not in overview["platforms"]:
+                    overview["platforms"][platform_type] = []
+                overview["platforms"][platform_type].append({
+                    "account_id": account.id,
+                    "username": account.username,
+                    "display_name": account.display_name,
+                    "followers": account.followers_count or 0,
+                    "posts": 0,
+                    "engagement": 0,
+                })
+                overview["total_followers"] += account.followers_count or 0
                 continue
+
+        # Prefer real PostPilot publish count when platform APIs return nothing
+        if overview["total_posts"] < local_published:
+            overview["total_posts"] = local_published
         
         overview["last_updated"] = datetime.utcnow().isoformat()
         
@@ -262,6 +304,8 @@ async def get_instagram_analytics(
             service = InstagramAnalyticsService(
                 access_token=access_token,
                 instagram_account_id=instagram_account_id,
+                social_account_id=account.id,
+                db=db,
             )
             analytics = await service.get_comprehensive_analytics()
             set_cached_data(cache_key, analytics)
@@ -323,6 +367,8 @@ async def get_facebook_analytics(
             service = FacebookAnalyticsService(
                 access_token=access_token,
                 page_id=page_id,
+                social_account_id=account.id,
+                db=db,
             )
             analytics = await service.get_comprehensive_analytics()
             set_cached_data(cache_key, analytics)
@@ -462,12 +508,14 @@ async def fetch_youtube_overview(account: SocialAccount) -> Dict[str, Any]:
         return {"followers": 0, "posts": 0, "engagement": 0}
 
 
-async def fetch_instagram_overview(account: SocialAccount) -> Dict[str, Any]:
-    """Fetch Instagram overview data"""
+async def fetch_instagram_overview(account: SocialAccount, db: Session) -> Dict[str, Any]:
+    """Fetch Instagram overview data (includes PostPilot-published posts)."""
     try:
         service = InstagramAnalyticsService(
             access_token=account.access_token,
-            instagram_account_id=account.account_id
+            instagram_account_id=account.account_id,
+            social_account_id=account.id,
+            db=db,
         )
         
         account_info = await service.get_account_info()
@@ -476,7 +524,7 @@ async def fetch_instagram_overview(account: SocialAccount) -> Dict[str, Any]:
         
         return {
             "followers": account_info["followers_count"],
-            "posts": account_info["media_count"],
+            "posts": max(account_info.get("media_count") or 0, engagement.get("post_count") or 0),
             "engagement": engagement["total_engagement"],
             "total_likes": engagement["total_likes"],
             "total_comments": engagement["total_comments"],
@@ -488,12 +536,14 @@ async def fetch_instagram_overview(account: SocialAccount) -> Dict[str, Any]:
         return {"followers": 0, "posts": 0, "engagement": 0}
 
 
-async def fetch_facebook_overview(account: SocialAccount) -> Dict[str, Any]:
-    """Fetch Facebook overview data"""
+async def fetch_facebook_overview(account: SocialAccount, db: Session) -> Dict[str, Any]:
+    """Fetch Facebook overview data (includes PostPilot-published posts)."""
     try:
         service = FacebookAnalyticsService(
             access_token=account.access_token,
             page_id=account.account_id,
+            social_account_id=account.id,
+            db=db,
         )
         page_info = await service.get_page_info()
         posts = await service.get_all_posts(limit=20)

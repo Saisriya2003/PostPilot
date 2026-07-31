@@ -36,16 +36,27 @@ class InstagramAnalyticsService:
     
     API_BASE = "https://graph.facebook.com/v18.0"
     
-    def __init__(self, access_token: str, instagram_account_id: str):
+    def __init__(
+        self,
+        access_token: str,
+        instagram_account_id: str,
+        social_account_id: Optional[int] = None,
+        db=None,
+    ):
         """
         Initialize Instagram Analytics Service
         
         Args:
             access_token: Valid Instagram/Facebook access token
             instagram_account_id: Instagram Business Account ID
+            social_account_id: Local SocialAccount.id for PostPilot-published posts
+            db: SQLAlchemy session
         """
         self.access_token = access_token
         self.instagram_account_id = instagram_account_id
+        self.social_account_id = social_account_id
+        self.db = db
+        self._last_permission_notice: Optional[str] = None
     
     async def get_account_info(self) -> Dict[str, Any]:
         """
@@ -87,10 +98,17 @@ class InstagramAnalyticsService:
     
     async def get_all_media(self, limit: int = 50) -> List[Dict[str, Any]]:
         """
-        Get media posts from the account (single-pass, pagination-safe).
+        Get media posts from the account (API + PostPilot-published posts).
         """
+        from app.services.analytics.local_posts import (
+            as_instagram_media,
+            load_account_post_rows,
+            merge_by_id,
+        )
+
+        api_media: List[Dict[str, Any]] = []
+        api_error: Optional[str] = None
         try:
-            all_media: List[Dict[str, Any]] = []
             url: Optional[str] = f"{self.API_BASE}/{self.instagram_account_id}/media"
             params: Optional[Dict[str, Any]] = {
                 "fields": "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count",
@@ -99,8 +117,7 @@ class InstagramAnalyticsService:
             }
 
             async with httpx.AsyncClient(timeout=60.0) as client:
-                while url and len(all_media) < limit:
-                    # First page uses params; paging `next` URLs are already complete
+                while url and len(api_media) < limit:
                     response = await client.get(url, params=params)
                     if response.status_code >= 400:
                         detail = response.text
@@ -122,19 +139,35 @@ class InstagramAnalyticsService:
                         break
 
                     for media in media_items:
-                        all_media.append(self._format_media_data(media))
-                        if len(all_media) >= limit:
+                        api_media.append(self._format_media_data(media))
+                        if len(api_media) >= limit:
                             break
 
                     next_url = (data.get("paging") or {}).get("next")
                     url = next_url
-                    params = None  # never re-attach params to a full next URL
-
-            return all_media
-
+                    params = None
         except Exception as e:
-            logger.error(f"Failed to get Instagram media: {e}")
-            raise
+            api_error = str(e)[:180]
+            logger.warning("Instagram API media fetch failed, will use PostPilot posts: %s", e)
+
+        db_media = as_instagram_media(
+            load_account_post_rows(self.db, self.social_account_id, limit=limit)
+        )
+        merged = merge_by_id(api_media, db_media)[:limit]
+
+        if not api_media and db_media:
+            self._last_permission_notice = (
+                "Showing posts you’ve published from PostPilot"
+                + (f" (Instagram API: {api_error})." if api_error else ".")
+            )
+        elif not merged:
+            self._last_permission_notice = (
+                "No Instagram posts found yet. Publish from PostPilot to see them here."
+            )
+        else:
+            self._last_permission_notice = None
+
+        return merged
 
     def rank_top_posts(
         self, media_posts: List[Dict[str, Any]], limit: int = 10, days: int = 30
@@ -316,7 +349,7 @@ class InstagramAnalyticsService:
 
             logger.info("Successfully fetched Instagram analytics")
 
-            return {
+            result = {
                 "account": account_info,
                 "media_posts": media_posts,
                 "top_posts": top_posts,
@@ -324,6 +357,9 @@ class InstagramAnalyticsService:
                 "engagement_metrics": engagement_metrics,
                 "last_updated": datetime.now(timezone.utc).isoformat(),
             }
+            if self._last_permission_notice:
+                result["permission_notice"] = self._last_permission_notice
+            return result
 
         except Exception as e:
             logger.error(f"Failed to get comprehensive analytics: {e}")

@@ -58,7 +58,10 @@ export default function App() {
   useEffect(() => {
     if (authLoading) return;
     if (isAuthenticated) {
-      setPage((current) => (AUTH_PAGES.includes(current) ? "dashboard" : current));
+      // Skip onboarding — go straight to dashboard after login/signup/session restore
+      setPage((current) =>
+        AUTH_PAGES.includes(current) || current === "onboarding" ? "dashboard" : current
+      );
     } else {
       setPage((current) => (AUTH_PAGES.includes(current) || current === "onboarding" ? current : "login"));
     }

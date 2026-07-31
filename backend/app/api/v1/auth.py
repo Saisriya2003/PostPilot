@@ -93,6 +93,16 @@ def _validate_password(password: str) -> None:
         raise HTTPException(status_code=400, detail="Password must include at least one uppercase letter")
 
 
+def _validate_gmail(email: str) -> None:
+    """Only Gmail addresses may sign up or log in."""
+    domain = email.rsplit("@", 1)[-1].lower() if "@" in email else ""
+    if domain not in {"gmail.com", "googlemail.com"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Only Gmail addresses (@gmail.com) can sign up or log in",
+        )
+
+
 def _slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
     return slug or "workspace"
@@ -118,6 +128,7 @@ def get_current_user(
 @router.post("/signup", response_model=AuthResponse)
 def signup(data: SignupIn, db: Session = Depends(get_db)):
     email = data.email.lower().strip()
+    _validate_gmail(email)
     existing = db.query(User).filter(User.email == email).first()
     if existing:
         raise HTTPException(status_code=400, detail="An account with this email already exists")
@@ -162,6 +173,16 @@ def signup(data: SignupIn, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
 
+    try:
+        from app.services import notification_service as notification_service
+
+        notification_service.ensure_notification_enum_values(db)
+        notification_service.notify_user_signup(
+            db, user.id, name=(user.name or "").split(" ")[0] or None
+        )
+    except Exception as notif_err:
+        logger.warning("Failed to create signup notification: %s", notif_err)
+
     token = create_access_token(user.id, extra={"email": user.email})
     logger.info("User signed up: %s (id=%s)", user.email, user.id)
     return AuthResponse(access_token=token, user=_user_out(user))
@@ -170,6 +191,7 @@ def signup(data: SignupIn, db: Session = Depends(get_db)):
 @router.post("/login", response_model=AuthResponse)
 def login(data: LoginIn, db: Session = Depends(get_db)):
     email = data.email.lower().strip()
+    _validate_gmail(email)
     user = db.query(User).filter(User.email == email).first()
     if not user or not verify_password(data.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -183,6 +205,14 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
     user.last_login = datetime.utcnow()
     db.commit()
     db.refresh(user)
+
+    try:
+        from app.services import notification_service as notification_service
+
+        notification_service.ensure_notification_enum_values(db)
+        notification_service.notify_user_login(db, user.id)
+    except Exception as notif_err:
+        logger.warning("Failed to create login notification: %s", notif_err)
 
     token = create_access_token(user.id, extra={"email": user.email})
     logger.info("User logged in: %s (id=%s)", user.email, user.id)

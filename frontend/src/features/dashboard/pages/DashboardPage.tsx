@@ -2,7 +2,8 @@ import { Page } from "@/shared/types";
 import { Btn, StatusBadge, Card, StatCard, PlatformLogo } from "@/shared/components/primitives";
 import { BarChart2, ChevronRight, Plus, Calendar, TrendingUp, Activity, FileText, Clock, RefreshCw } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { getAuthUserId } from "@/features/auth/api";
 
 interface OverviewData {
   total_followers: number;
@@ -19,7 +20,11 @@ interface OverviewData {
       engagement: number;
     }>;
   };
+  postpilot_published?: number;
+  postpilot_scheduled?: number;
+  postpilot_total?: number;
   last_updated?: string;
+  message?: string;
 }
 
 type RecentPost = {
@@ -28,6 +33,15 @@ type RecentPost = {
   status: string;
   date: string;
   platforms: string[];
+};
+
+type ConnectedAccount = {
+  id: number;
+  provider: string;
+  username: string;
+  display_name?: string;
+  followers_count?: number;
+  is_connected?: boolean;
 };
 
 const PLATFORM_COLORS: Record<string, string> = {
@@ -54,38 +68,50 @@ function formatPostDate(iso?: string | null) {
   });
 }
 
+const EMPTY_OVERVIEW: OverviewData = {
+  total_followers: 0,
+  total_posts: 0,
+  total_engagement: 0,
+  connected_accounts_count: 0,
+  platforms: {},
+};
+
 export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
-  const [overviewData, setOverviewData] = useState<OverviewData | null>(null);
+  const [overviewData, setOverviewData] = useState<OverviewData>(EMPTY_OVERVIEW);
   const [recentPosts, setRecentPosts] = useState<RecentPost[]>([]);
+  const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchOverviewData = async (forceRefresh = false) => {
+  const fetchDashboard = useCallback(async (forceRefresh = false) => {
     try {
       if (forceRefresh) setRefreshing(true);
       else setLoading(true);
 
-      const userId = 1;
-      const [overviewRes, postsRes] = await Promise.all([
+      const userId = getAuthUserId();
+      const [overviewRes, postsRes, accountsRes] = await Promise.all([
         fetch(
           `http://127.0.0.1:8000/api/v1/analytics-v2/overview?user_id=${userId}${forceRefresh ? "&force_refresh=true" : ""}`
         ),
-        fetch(`http://127.0.0.1:8000/api/v1/posts/?user_id=${userId}&limit=8`),
+        fetch(`http://127.0.0.1:8000/api/v1/posts/?user_id=${userId}&limit=20`),
+        fetch(`http://127.0.0.1:8000/api/v1/social-accounts/?user_id=${userId}`),
       ]);
 
+      let overview: OverviewData = { ...EMPTY_OVERVIEW };
       if (overviewRes.ok) {
-        const data = await overviewRes.json();
-        setOverviewData(data);
+        overview = { ...EMPTY_OVERVIEW, ...(await overviewRes.json()) };
         setError(null);
       } else {
-        setError("Failed to load analytics data");
+        setError("Some analytics could not be loaded");
       }
 
+      let posts: any[] = [];
       if (postsRes.ok) {
-        const posts = await postsRes.json();
+        const raw = await postsRes.json();
+        posts = Array.isArray(raw) ? raw : [];
         setRecentPosts(
-          (Array.isArray(posts) ? posts : []).map((post: any) => ({
+          posts.map((post: any) => ({
             id: post.id,
             title: post.title || "Untitled Post",
             status: post.status,
@@ -95,24 +121,79 @@ export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
               : Object.keys(post.post_metadata?.platform_captions || {}),
           }))
         );
+      } else {
+        setRecentPosts([]);
       }
+
+      let connected: ConnectedAccount[] = [];
+      if (accountsRes.ok) {
+        const raw = await accountsRes.json();
+        connected = (Array.isArray(raw) ? raw : []).filter((a: any) => a.is_connected !== false);
+        setAccounts(connected);
+      } else {
+        setAccounts([]);
+      }
+
+      // Dynamic totals from this user's posts when overview is thin
+      const publishedCount = posts.filter((p) => p.status === "published").length;
+      const scheduledCount = posts.filter((p) => p.status === "scheduled").length;
+      if ((overview.total_posts || 0) < publishedCount) {
+        overview.total_posts = publishedCount;
+      }
+      overview.postpilot_published = overview.postpilot_published ?? publishedCount;
+      overview.postpilot_scheduled = overview.postpilot_scheduled ?? scheduledCount;
+      overview.connected_accounts_count = Math.max(
+        overview.connected_accounts_count || 0,
+        connected.length
+      );
+
+      // Build platform bars from connected accounts if overview platforms empty
+      if (Object.keys(overview.platforms || {}).length === 0 && connected.length > 0) {
+        const platforms: OverviewData["platforms"] = {};
+        for (const a of connected) {
+          const key = String(a.provider || "other").toLowerCase();
+          if (!platforms[key]) platforms[key] = [];
+          const postsForPlatform = posts.filter((p) => {
+            const list = Array.isArray(p.platforms)
+              ? p.platforms
+              : Object.keys(p.post_metadata?.platform_captions || {});
+            return list.map((x: string) => x.toLowerCase()).includes(key);
+          }).length;
+          platforms[key].push({
+            account_id: a.id,
+            username: a.username,
+            display_name: a.display_name || a.username,
+            followers: a.followers_count || 0,
+            posts: postsForPlatform,
+            engagement: 0,
+          });
+          overview.total_followers += a.followers_count || 0;
+        }
+        overview.platforms = platforms;
+        if (!overview.total_posts) {
+          overview.total_posts = publishedCount;
+        }
+      }
+
+      setOverviewData(overview);
     } catch (err) {
-      console.error("Failed to fetch overview:", err);
+      console.error("Failed to fetch dashboard:", err);
       setError("Failed to connect to server");
+      setOverviewData(EMPTY_OVERVIEW);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchOverviewData();
-  }, []);
+    fetchDashboard();
+  }, [fetchDashboard]);
 
   const formatNumber = (num: number): string => {
     if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
     if (num >= 1000) return `${(num / 1000).toFixed(1)}K`;
-    return num.toString();
+    return String(num || 0);
   };
 
   if (loading) {
@@ -120,27 +201,8 @@ export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
       <div className="flex items-center justify-center h-64">
         <div className="text-center">
           <div className="w-8 h-8 border-4 border-[#0F766E] border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-          <p className="text-sm text-[#6B7280]">Loading analytics...</p>
+          <p className="text-sm text-[#6B7280]">Loading dashboard...</p>
         </div>
-      </div>
-    );
-  }
-
-  if (error || !overviewData) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Card className="p-6 text-center max-w-md">
-          <div className="text-red-500 mb-2">⚠️ {error || "No data available"}</div>
-          <p className="text-sm text-[#6B7280] mb-4">Unable to load analytics data</p>
-          <div className="flex gap-2 justify-center">
-            <Btn variant="secondary" onClick={() => fetchOverviewData()}>
-              Try Again
-            </Btn>
-            <Btn variant="primary" onClick={() => navigate("connected-accounts")}>
-              Connect Accounts
-            </Btn>
-          </div>
-        </Card>
       </div>
     );
   }
@@ -150,28 +212,50 @@ export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
       ? ((overviewData.total_engagement / overviewData.total_followers) * 100).toFixed(1)
       : "0";
 
-  const platformDist = Object.entries(overviewData.platforms).map(([name, accounts]) => {
+  const platformDist = Object.entries(overviewData.platforms || {}).map(([name, accounts]) => {
     const followers = accounts.reduce((sum, a) => sum + (a.followers || 0), 0);
+    const posts = accounts.reduce((sum, a) => sum + (a.posts || 0), 0);
     return {
       name: name.charAt(0).toUpperCase() + name.slice(1),
       key: name,
       value: followers,
+      posts,
       color: PLATFORM_COLORS[name] || "#6B7280",
     };
   });
-  const totalPlatformFollowers = platformDist.reduce((s, p) => s + p.value, 0) || 1;
-  const platformPie = platformDist.map((p) => ({
+  const followerTotal = platformDist.reduce((s, p) => s + p.value, 0);
+  const pieSource = platformDist.map((p) => ({
     ...p,
-    percent: Math.round((p.value / totalPlatformFollowers) * 100),
+    value: followerTotal > 0 ? p.value : p.posts || 1,
+  }));
+  const pieTotal = pieSource.reduce((s, p) => s + p.value, 0) || 1;
+  const platformPie = pieSource.map((p) => ({
+    ...p,
+    percent: Math.round((p.value / pieTotal) * 100),
   }));
 
-  const accountBars = Object.entries(overviewData.platforms).flatMap(([platform, accounts]) =>
-    accounts.map((account) => ({
+  const accountBars = Object.entries(overviewData.platforms || {}).flatMap(([platform, list]) =>
+    list.map((account) => ({
       name: account.username || platform,
       followers: account.followers || 0,
+      posts: account.posts || 0,
       platform,
     }))
   );
+  const chartMetric = accountBars.some((a) => a.followers > 0) ? "followers" : "posts";
+  const connectedList =
+    accounts.length > 0
+      ? accounts
+      : Object.entries(overviewData.platforms || {}).flatMap(([provider, list]) =>
+          list.map((a) => ({
+            id: a.account_id,
+            provider,
+            username: a.username,
+            display_name: a.display_name,
+            followers_count: a.followers,
+            is_connected: true,
+          }))
+        );
 
   return (
     <div className="flex flex-col gap-6">
@@ -179,11 +263,14 @@ export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
         <div>
           <h1 className="text-2xl font-semibold text-[#111827]">Dashboard</h1>
           <p className="text-sm text-[#6B7280]">
-            {overviewData.last_updated &&
-              `Last updated: ${new Date(overviewData.last_updated).toLocaleTimeString()}`}
+            {error
+              ? error
+              : overviewData.last_updated
+                ? `Last updated: ${new Date(overviewData.last_updated).toLocaleTimeString()}`
+                : "Live data for your account"}
           </p>
         </div>
-        <Btn variant="secondary" onClick={() => fetchOverviewData(true)} disabled={refreshing}>
+        <Btn variant="secondary" onClick={() => fetchDashboard(true)} disabled={refreshing}>
           <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
           {refreshing ? "Refreshing..." : "Refresh"}
         </Btn>
@@ -205,7 +292,11 @@ export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
         <StatCard
           label="Total Posts"
           value={formatNumber(overviewData.total_posts)}
-          change="All platforms combined"
+          change={
+            overviewData.postpilot_scheduled
+              ? `${overviewData.postpilot_scheduled} scheduled`
+              : "Published from PostPilot"
+          }
           icon={FileText}
         />
         <StatCard
@@ -221,8 +312,10 @@ export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
         <Card className="col-span-2 p-6">
           <div className="flex items-center justify-between mb-6">
             <div>
-              <h3 className="font-semibold text-[#111827]">Followers by Account</h3>
-              <p className="text-sm text-[#6B7280]">Live data from connected accounts</p>
+              <h3 className="font-semibold text-[#111827]">
+                {chartMetric === "followers" ? "Followers by Account" : "Posts by Account"}
+              </h3>
+              <p className="text-sm text-[#6B7280]">Live data from your connected accounts</p>
             </div>
           </div>
           {accountBars.length === 0 ? (
@@ -245,10 +338,19 @@ export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
                   tickFormatter={(v) => formatNumber(v)}
                 />
                 <Tooltip
-                  formatter={(v: number) => [formatNumber(v), "Followers"]}
+                  formatter={(v: number) => [
+                    formatNumber(v),
+                    chartMetric === "followers" ? "Followers" : "Posts",
+                  ]}
                   contentStyle={{ borderRadius: "8px", border: "1px solid #E7E5E4", fontSize: "12px" }}
                 />
-                <Area type="monotone" dataKey="followers" stroke="#0F766E" strokeWidth={2} fill="url(#colorFollowers)" />
+                <Area
+                  type="monotone"
+                  dataKey={chartMetric}
+                  stroke="#0F766E"
+                  strokeWidth={2}
+                  fill="url(#colorFollowers)"
+                />
               </AreaChart>
             </ResponsiveContainer>
           )}
@@ -256,7 +358,9 @@ export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
 
         <Card className="p-6">
           <h3 className="font-semibold text-[#111827] mb-1">Platform Breakdown</h3>
-          <p className="text-sm text-[#6B7280] mb-4">Share of total followers</p>
+          <p className="text-sm text-[#6B7280] mb-4">
+            {followerTotal > 0 ? "Share of total followers" : "Share of analyzed posts"}
+          </p>
           {platformPie.length === 0 ? (
             <p className="text-sm text-[#9CA3AF] py-10 text-center">No platforms</p>
           ) : (
@@ -357,7 +461,7 @@ export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
                 Manage
               </Btn>
             </div>
-            {Object.entries(overviewData.platforms).length === 0 ? (
+            {connectedList.length === 0 ? (
               <div className="text-center py-6">
                 <p className="text-sm text-[#6B7280] mb-3">No accounts connected</p>
                 <Btn variant="primary" size="sm" onClick={() => navigate("connected-accounts")}>
@@ -366,20 +470,18 @@ export function DashboardPage({ navigate }: { navigate: (p: Page) => void }) {
               </div>
             ) : (
               <div className="flex flex-col gap-2">
-                {Object.entries(overviewData.platforms).map(([platform, accounts]) =>
-                  accounts.map((account) => (
-                    <div key={account.account_id} className="flex items-center gap-2.5 py-2">
-                      <PlatformLogo platform={platform} size={28} />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-[#111827]">{account.username}</p>
-                        <p className="text-[10px] text-[#9CA3AF]">
-                          {formatNumber(account.followers)} followers
-                        </p>
-                      </div>
-                      <div className="w-2 h-2 rounded-full bg-[#15803D]" />
+                {connectedList.map((account) => (
+                  <div key={account.id} className="flex items-center gap-2.5 py-2">
+                    <PlatformLogo platform={account.provider} size={28} />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-medium text-[#111827]">{account.username}</p>
+                      <p className="text-[10px] text-[#9CA3AF]">
+                        {formatNumber(account.followers_count || 0)} followers
+                      </p>
                     </div>
-                  ))
-                )}
+                    <div className="w-2 h-2 rounded-full bg-[#15803D]" />
+                  </div>
+                ))}
               </div>
             )}
           </Card>

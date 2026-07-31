@@ -33,9 +33,18 @@ class FacebookAnalyticsService:
 
     API_BASE = "https://graph.facebook.com/v18.0"
 
-    def __init__(self, access_token: str, page_id: str):
+    def __init__(
+        self,
+        access_token: str,
+        page_id: str,
+        social_account_id: Optional[int] = None,
+        db=None,
+    ):
         self.access_token = access_token
         self.page_id = page_id
+        self.social_account_id = social_account_id
+        self.db = db
+        self._last_permission_notice: Optional[str] = None
 
     async def get_page_info(self) -> Dict[str, Any]:
         """Get Facebook Page profile stats."""
@@ -88,26 +97,26 @@ class FacebookAnalyticsService:
 
     async def get_all_posts(self, limit: int = 50) -> List[Dict[str, Any]]:
         """
-        Fetch recent page posts.
-
-        Note: engagement summary fields (reactions/comments) often require
-        pages_read_engagement / pages_read_user_content. We first load post
-        content with basic fields (works with a page token), then optionally
-        enrich engagement when permitted.
+        Fetch recent page posts (Graph API + PostPilot-published posts).
         """
+        from app.services.analytics.local_posts import (
+            as_facebook_posts,
+            load_account_post_rows,
+            merge_by_id,
+        )
+
+        api_posts: List[Dict[str, Any]] = []
+        last_error: Optional[str] = None
         try:
-            all_posts: List[Dict[str, Any]] = []
             endpoints = [
                 f"{self.API_BASE}/{self.page_id}/published_posts",
                 f"{self.API_BASE}/{self.page_id}/posts",
             ]
-            # Basic fields — do NOT request reactions/comments here (permission trap)
             basic_fields = (
                 "id,message,story,created_time,permalink_url,full_picture,status_type"
             )
 
             async with httpx.AsyncClient(timeout=60.0) as client:
-                last_error: Optional[str] = None
                 for endpoint in endpoints:
                     url: Optional[str] = endpoint
                     params: Optional[Dict[str, Any]] = {
@@ -116,7 +125,8 @@ class FacebookAnalyticsService:
                         "limit": min(50, max(1, limit)),
                     }
                     try:
-                        while url and len(all_posts) < limit:
+                        batch: List[Dict[str, Any]] = []
+                        while url and len(batch) < limit:
                             response = await client.get(url, params=params)
                             if response.status_code >= 400:
                                 last_error = response.text[:500]
@@ -133,30 +143,44 @@ class FacebookAnalyticsService:
                                 break
 
                             for item in items:
-                                all_posts.append(self._format_post(item))
-                                if len(all_posts) >= limit:
+                                batch.append(self._format_post(item))
+                                if len(batch) >= limit:
                                     break
 
                             next_url = (data.get("paging") or {}).get("next")
                             url = next_url
                             params = None
 
-                        if all_posts:
-                            # Best-effort engagement enrichment (ignored if permissions missing)
-                            await self._enrich_post_engagement(client, all_posts[:limit])
-                            return all_posts[:limit]
+                        if batch:
+                            await self._enrich_post_engagement(client, batch[:limit])
+                            api_posts = batch[:limit]
+                            break
                     except ValueError as e:
                         last_error = str(e)
                         logger.warning("Facebook endpoint %s failed: %s", endpoint, e)
-                        all_posts = []
                         continue
-
-                if last_error:
-                    raise ValueError(last_error)
-            return all_posts[:limit]
         except Exception as e:
-            logger.error(f"Failed to get Facebook posts: {e}")
-            raise
+            last_error = str(e)[:180]
+            logger.warning("Facebook API posts fetch failed, will use PostPilot posts: %s", e)
+
+        db_posts = as_facebook_posts(
+            load_account_post_rows(self.db, self.social_account_id, limit=limit)
+        )
+        merged = merge_by_id(api_posts, db_posts)[:limit]
+
+        if not api_posts and db_posts:
+            self._last_permission_notice = (
+                "Showing posts you’ve published from PostPilot"
+                + (f" (Facebook API: {last_error})." if last_error else ".")
+            )
+        elif not merged:
+            self._last_permission_notice = (
+                "No Facebook posts found yet. Publish from PostPilot to see them here."
+            )
+        else:
+            self._last_permission_notice = None
+
+        return merged
 
     async def _enrich_post_engagement(
         self, client: httpx.AsyncClient, posts: List[Dict[str, Any]]
@@ -430,7 +454,7 @@ class FacebookAnalyticsService:
             "recent_comments": recent_comments[:20],
             "engagement_metrics": engagement,
             "page_insights": insights,
-            "permission_notice": permission_notice,
+            "permission_notice": permission_notice or self._last_permission_notice,
             "last_updated": datetime.now(timezone.utc).isoformat(),
         }
 

@@ -53,7 +53,9 @@ class YouTubeClient:
             'response_type': 'code',
             'scope': ' '.join(self.SCOPES),
             'access_type': 'offline',
-            'prompt': 'consent',
+            # Force Google account picker + consent so users can choose which Gmail/channel
+            'prompt': 'select_account consent',
+            'include_granted_scopes': 'true',
             'state': state or 'default_state'
         }
         
@@ -64,7 +66,7 @@ class YouTubeClient:
             extra={
                 "redirect_uri": self.redirect_uri,
                 "access_type": "offline",
-                "prompt": "consent",
+                "prompt": "select_account consent",
                 "state": state
             }
         )
